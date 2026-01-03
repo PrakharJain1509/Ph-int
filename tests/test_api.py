@@ -1,7 +1,11 @@
 """
 Simple test script to verify pharmacy API integration.
 """
-from pharmacy_api import identify_pharmacy_by_phone, fetch_all_pharmacies
+import sys
+import os
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+
+from src.pharmacy_api import identify_pharmacy_by_phone, fetch_all_pharmacies
 
 def test_api():
     """Test the pharmacy API functions."""

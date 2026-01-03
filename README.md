@@ -38,16 +38,21 @@ A text-based simulation of an inbound sales agent for pharmacies calling via a p
 
 ## Usage
 
-Run the simulation:
+### Streamlit Web App (Recommended)
+```bash
+streamlit run app.py
+```
+
+### Command Line Interface
 ```bash
 python main.py
 ```
 
 When prompted, enter a phone number (or press Enter to use the default mock number `+1-555-123-4567`).
 
-You can also test the API integration separately:
+### Running Tests
 ```bash
-python test_api.py
+python tests/test_api.py
 ```
 
 ## How It Works
@@ -84,21 +89,29 @@ The system integrates with:
 ## Project Structure
 
 ```
-PINT/
-├── main.py                    # Main simulation script
-├── sales_agent.py            # Sales agent conversation handler
-├── pharmacy_api.py            # Pharmacy API integration
-├── followup_tools.py          # Mock follow-up tools
-├── crm_storage.py             # CRM storage for new contacts
-├── requirements.txt           # Python dependencies
-├── .env                       # Environment variables (create this)
-├── new_pharmacy_contacts.json # CRM database (auto-created)
-└── README.md                  # This file
+Ph-int/
+├── app.py                  # Streamlit web application
+├── main.py                 # Command-line simulation script
+├── requirements.txt        # Python dependencies
+├── .env                   # Environment variables (create this)
+├── .gitignore            # Git ignore file
+├── README.md             # This file
+├── src/                   # Core application modules
+│   ├── __init__.py
+│   ├── sales_agent.py     # Sales agent conversation handler
+│   ├── pharmacy_api.py    # Pharmacy API integration
+│   ├── crm_storage.py     # CRM storage for contacts
+│   └── followup_tools.py  # Mock follow-up tools
+├── tests/                 # Test files
+│   ├── __init__.py
+│   └── test_api.py        # API integration tests
+└── data/                  # Data files (auto-created)
+    └── new_pharmacy_contacts.json  # Saved contacts
 ```
 
 ## CRM Storage
 
-New pharmacy contacts are automatically saved to `new_pharmacy_contacts.json` when:
+New pharmacy contacts are automatically saved to `data/new_pharmacy_contacts.json` when:
 - A new caller (not in the API) completes a conversation
 - At least the pharmacy name has been collected
 - The call ends (user types exit/quit/goodbye)
@@ -111,4 +124,21 @@ The stored information includes:
 - Address/location
 - Rx volume
 - Timestamp of creation
+
+## Running the Application
+
+### Streamlit Web App (Recommended)
+```bash
+streamlit run app.py
+```
+
+### Command Line Interface
+```bash
+python main.py
+```
+
+### Running Tests
+```bash
+python tests/test_api.py
+```
 

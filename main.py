@@ -2,10 +2,10 @@
 Main script for the pharmacy inbound sales agent simulation.
 """
 import sys
-from pharmacy_api import identify_pharmacy_by_phone
-from sales_agent import SalesAgent
-from followup_tools import send_email_followup, schedule_callback
-from crm_storage import save_contact, create_contact_from_collected_info
+from src.pharmacy_api import identify_pharmacy_by_phone
+from src.sales_agent import SalesAgent
+from src.followup_tools import send_email_followup, schedule_callback
+from src.crm_storage import save_contact, create_contact_from_collected_info
 
 
 def main():
@@ -90,6 +90,25 @@ def main():
         # Generate response
         response = agent.generate_response(user_input)
         print(f"\nAgent: {response}\n")
+        
+        # Check if conversation is naturally complete (after agent's response)
+        # Check both user input and agent's response for completion signals
+        response_lower = response.lower()
+        closing_phrases = ['goodbye', 'talk to you soon', 'have a great day', 'take care', 
+                          'have a wonderful day', 'see you', 'until next time']
+        
+        user_said_goodbye = agent.is_conversation_complete(user_input)
+        agent_said_goodbye = any(phrase in response_lower for phrase in closing_phrases)
+        
+        # If both user and agent have said goodbye, end the call
+        if user_said_goodbye or (agent_said_goodbye and len(user_input.split()) <= 5):
+            # Save collected information before ending
+            if not pharmacy and collected_info:
+                contact_data = create_contact_from_collected_info(caller_phone, collected_info)
+                if contact_data.get('name'):  # Only save if we have at least a name
+                    save_contact(contact_data)
+            print("\n[Call Ended]")
+            break
         
         # Extract information from conversation if new caller using LLM
         if not pharmacy:

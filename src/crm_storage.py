@@ -7,7 +7,10 @@ from datetime import datetime
 from typing import Dict, List
 
 
-CRM_STORAGE_FILE = "new_pharmacy_contacts.json"
+# Store data files in data/ directory
+DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data")
+os.makedirs(DATA_DIR, exist_ok=True)
+CRM_STORAGE_FILE = os.path.join(DATA_DIR, "new_pharmacy_contacts.json")
 
 
 def load_contacts() -> List[Dict]:

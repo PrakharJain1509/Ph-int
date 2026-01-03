@@ -8,5 +8,5 @@ venv/
 env/
 ENV/
 .venv
-new_pharmacy_contacts.json
+data/new_pharmacy_contacts.json
 

@@ -175,7 +175,7 @@ CRITICAL RULES:
 - ONLY extract information when the user is clearly providing factual data
 
 Valid information to extract (in JSON format):
-- name: pharmacy name (ONLY if the user explicitly states a pharmacy name, not questions or confusion)
+- name: pharmacy name (extract if user says: "X is the name", "The name is X", "It's called X", "X is my pharmacy", or just provides a pharmacy name)
 - contact_person: person's name (ONLY if they introduce themselves with "I'm", "This is", "My name is")
 - email: email address (ONLY if a valid email format is provided)
 - address: street address (ONLY if a complete address is provided)
@@ -191,6 +191,8 @@ Examples of what NOT to extract:
 
 Examples of what TO extract:
 - "This is Main Street Pharmacy" → {{"name": "Main Street Pharmacy"}}
+- "pharv is the name" → {{"name": "pharv"}}
+- "The pharmacy name is Pharv" → {{"name": "Pharv"}}
 - "I'm David" → {{"contact_person": "David"}}
 - "We handle about 5000 prescriptions per month" → {{"rx_volume": 5000}}
 
@@ -237,4 +239,65 @@ Return ONLY valid JSON. If no valid information is present, return {{}}. No expl
         except Exception as e:
             print(f"[Extraction Error] {e}")
             return None
+    
+    def is_conversation_complete(self, user_input: str) -> bool:
+        """
+        Use LLM to determine if the conversation is naturally complete and should end.
+        
+        Args:
+            user_input: The user's latest input
+            
+        Returns:
+            bool: True if conversation should end, False otherwise
+        """
+        # Check for explicit goodbye keywords
+        goodbye_keywords = ['bye', 'goodbye', 'see you', 'talk later', 'gotta go', 'have to go', 
+                           'thanks', 'thank you', 'appreciate it', 'no thanks', 'no thank you',
+                           'that\'s all', 'that is all', 'nothing else', 'all set']
+        user_lower = user_input.lower().strip()
+        
+        # If user input contains goodbye keywords, check if conversation is complete
+        if any(keyword in user_lower for keyword in goodbye_keywords):
+            # Use LLM to confirm it's a natural ending
+            recent_context = self.conversation_history[-4:] if len(self.conversation_history) >= 4 else self.conversation_history
+            context_str = "\n".join([f"{msg['role']}: {msg['content']}" for msg in recent_context])
+            
+            completion_prompt = f"""Analyze if this conversation is naturally complete and should end.
+
+User's latest input: "{user_input}"
+
+Recent conversation context:
+{context_str}
+
+Determine if:
+1. The user is saying goodbye or ending the conversation (not just thanking for something specific)
+2. All greetings and pleasantries are complete
+3. The conversation has reached a natural conclusion
+4. The user is not asking a new question or expecting a detailed response
+5. The agent has already provided a closing statement or farewell
+
+IMPORTANT: Only return "yes" if the conversation is TRULY ending. If the user is just saying thanks but might continue, return "no".
+
+Respond with ONLY "yes" or "no" - no explanation."""
+            
+            try:
+                response = self.client.chat.completions.create(
+                    model="gpt-4o-mini",
+                    messages=[
+                        {"role": "system", "content": "You are a conversation analyzer. Determine if a conversation is naturally complete and should end. Respond with only 'yes' or 'no'."},
+                        {"role": "user", "content": completion_prompt}
+                    ],
+                    temperature=0.2,
+                    max_tokens=10
+                )
+                
+                result = response.choices[0].message.content.strip().lower()
+                return result.startswith('yes')
+            except Exception as e:
+                # Fallback: if it's clearly a goodbye and very short, end it
+                if len(user_input.split()) <= 3:
+                    return any(keyword in user_lower for keyword in ['bye', 'goodbye', 'thanks', 'thank you'])
+                return False
+        
+        return False
 
