@@ -73,7 +73,8 @@ IMPORTANT: Return your response in this EXACT JSON format:
 {
   "Response": "Your natural conversational response here (what the user should see)",
   "data": {},
-  "tool": "email_followup" | "callback" | null
+  "tool": "email_followup" | "callback" | null,
+  "is_over": true | false
 }
 
 The "tool" field should be set to:
@@ -81,12 +82,24 @@ The "tool" field should be set to:
 - "callback" if user requests callback (e.g., "call me back", "schedule a callback", "can you call me later", "I'd like a callback")
 - null if no tool is requested
 
+The "is_over" field should be set to:
+- true if the conversation is naturally complete and should end (e.g., user says goodbye, thanks and ends, conversation has reached natural conclusion)
+- false if the conversation should continue
+
 IMPORTANT FOR CALLBACKS:
 - When user requests a callback, respond with a simple, formal confirmation
 - Do NOT ask for phone number (we already have it)
 - Do NOT ask for name or additional information
 - Just confirm the callback will happen and end politely
 - Keep the response brief and professional
+- Set "is_over" to true when callback is confirmed
+
+IMPORTANT FOR "is_over":
+- Only set to true if the conversation is TRULY ending
+- If user is just saying thanks but might continue, set to false
+- If user explicitly says goodbye/bye/ending, set to true
+- If you're providing a closing statement or farewell, set to true
+- If conversation has reached natural conclusion with all information collected, set to true
 
 Examples:
 User: "Can you send me an email?"
@@ -100,14 +113,32 @@ User: "I'd like a callback"
 {
   "Response": "Sure, I'll call you back. Thank you for your time!",
   "data": {},
-  "tool": "callback"
+  "tool": "callback",
+  "is_over": true
 }
 
 User: "Can you call me back?"
 {
   "Response": "Of course, I'll call you back. Have a great day!",
   "data": {},
-  "tool": "callback"
+  "tool": "callback",
+  "is_over": true
+}
+
+User: "Thanks, bye!"
+{
+  "Response": "Thank you! Have a great day!",
+  "data": {},
+  "tool": null,
+  "is_over": true
+}
+
+User: "Thanks for the information"
+{
+  "Response": "You're welcome! Is there anything else I can help you with?",
+  "data": {},
+  "tool": null,
+  "is_over": false
 }
 """
             
@@ -179,7 +210,8 @@ HANDLING CONFUSION:
                     "email": "...",
                     ...
                 },
-                "tool": "email_followup" | "callback" | null
+                "tool": "email_followup" | "callback" | null,
+                "is_over": true | false
             }
         """
         # Add user input to conversation history
@@ -206,7 +238,8 @@ Return your response in this EXACT JSON format:
     "state": "state (if provided)",
     "rx_volume": "number (if provided)"
   },
-  "tool": "email_followup" | "callback" | null
+  "tool": "email_followup" | "callback" | null,
+  "is_over": true | false
 }
 
 Rules:
@@ -219,6 +252,7 @@ Rules:
 - "tool" field: Set to "email_followup" if user requests email follow-up, "callback" if user requests callback, or null/empty if no tool is needed
 - Detect tool requests naturally from conversation (e.g., "send me an email", "email follow-up", "call me back", "schedule a callback")
 - IMPORTANT FOR CALLBACKS: When callback is requested, respond with a brief, formal confirmation like "Sure, I'll call you back. Thank you!" - do NOT ask for phone number (we already have it) or additional information
+- "is_over" field: Set to true if conversation is naturally complete and should end (user says goodbye, conversation reached conclusion), false otherwise. Only set to true if conversation is TRULY ending - if user is just thanking but might continue, set to false.
 
 Examples:
 User: "pharv is the name"
@@ -257,7 +291,24 @@ User: "I'd like a callback"
 {
   "Response": "Sure, I'll call you back. Thank you for your time!",
   "data": {},
-  "tool": "callback"
+  "tool": "callback",
+  "is_over": true
+}
+
+User: "Thanks, bye!"
+{
+  "Response": "Thank you! Have a great day!",
+  "data": {},
+  "tool": null,
+  "is_over": true
+}
+
+User: "Thanks for the information"
+{
+  "Response": "You're welcome! Is there anything else I can help you with?",
+  "data": {},
+  "tool": null,
+  "is_over": false
 }
 """
             system_prompt += extraction_instructions
@@ -294,6 +345,17 @@ User: "I'd like a callback"
                         if "tool" not in parsed:
                             parsed["tool"] = None
                         
+                        # If is_over is missing, set to false
+                        if "is_over" not in parsed:
+                            parsed["is_over"] = False
+                        
+                        # Normalize is_over field (handle string "true"/"false" or boolean)
+                        is_over = parsed.get("is_over", False)
+                        if isinstance(is_over, str):
+                            parsed["is_over"] = is_over.lower() in ["true", "yes", "1"]
+                        else:
+                            parsed["is_over"] = bool(is_over)
+                        
                         # Filter empty values from data
                         if isinstance(parsed.get("data"), dict):
                             parsed["data"] = {k: v for k, v in parsed["data"].items() 
@@ -318,7 +380,8 @@ User: "I'd like a callback"
             return {
                 "Response": assistant_message,
                 "data": {},
-                "tool": None
+                "tool": None,
+                "is_over": False
             }
             
         except Exception as e:
@@ -326,7 +389,8 @@ User: "I'd like a callback"
             return {
                 "Response": error_msg,
                 "data": {},
-                "tool": None
+                "tool": None,
+                "is_over": False
             }
     
     def get_initial_greeting(self) -> str:
@@ -373,64 +437,4 @@ User: "I'd like a callback"
         json_str = text[start_idx:end_idx + 1]
         return json_str
     
-    def is_conversation_complete(self, user_input: str) -> bool:
-        """
-        Use LLM to determine if the conversation is naturally complete and should end.
-        
-        Args:
-            user_input: The user's latest input
-            
-        Returns:
-            bool: True if conversation should end, False otherwise
-        """
-        # Check for explicit goodbye keywords
-        goodbye_keywords = ['bye', 'goodbye', 'see you', 'talk later', 'gotta go', 'have to go', 
-                           'thanks', 'thank you', 'appreciate it', 'no thanks', 'no thank you',
-                           'that\'s all', 'that is all', 'nothing else', 'all set']
-        user_lower = user_input.lower().strip()
-        
-        # If user input contains goodbye keywords, check if conversation is complete
-        if any(keyword in user_lower for keyword in goodbye_keywords):
-            # Use LLM to confirm it's a natural ending
-            recent_context = self.conversation_history[-4:] if len(self.conversation_history) >= 4 else self.conversation_history
-            context_str = "\n".join([f"{msg['role']}: {msg['content']}" for msg in recent_context])
-            
-            completion_prompt = f"""Analyze if this conversation is naturally complete and should end.
-
-User's latest input: "{user_input}"
-
-Recent conversation context:
-{context_str}
-
-Determine if:
-1. The user is saying goodbye or ending the conversation (not just thanking for something specific)
-2. All greetings and pleasantries are complete
-3. The conversation has reached a natural conclusion
-4. The user is not asking a new question or expecting a detailed response
-5. The agent has already provided a closing statement or farewell
-
-IMPORTANT: Only return "yes" if the conversation is TRULY ending. If the user is just saying thanks but might continue, return "no".
-
-Respond with ONLY "yes" or "no" - no explanation."""
-            
-            try:
-                response = self.client.chat.completions.create(
-                    model="gpt-4o-mini",
-                    messages=[
-                        {"role": "system", "content": "You are a conversation analyzer. Determine if a conversation is naturally complete and should end. Respond with only 'yes' or 'no'."},
-                        {"role": "user", "content": completion_prompt}
-                    ],
-                    temperature=0.2,
-                    max_tokens=10
-                )
-                
-                result = response.choices[0].message.content.strip().lower()
-                return result.startswith('yes')
-            except Exception as e:
-                # Fallback: if it's clearly a goodbye and very short, end it
-                if len(user_input.split()) <= 3:
-                    return any(keyword in user_lower for keyword in ['bye', 'goodbye', 'thanks', 'thank you'])
-                return False
-        
-        return False
 

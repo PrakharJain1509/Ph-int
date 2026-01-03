@@ -86,10 +86,11 @@ def process_user_message(user_input: str):
     # Generate response (now returns JSON with Response, data, and tool)
     result = agent.generate_response(user_input)
     
-    # Extract conversational response, data, and tool
+    # Extract conversational response, data, tool, and is_over
     conversational_response = result.get("Response", "I apologize, I didn't understand that.")
     extracted_data = result.get("data", {})
     tool_request = result.get("tool")
+    is_over = result.get("is_over", False)
     
     # Display conversational response to user
     st.session_state.conversation_history.append({
@@ -176,15 +177,8 @@ def process_user_message(user_input: str):
             st.success(f"✅ Email follow-up sent to {email_address}. Call ended.")
             return
     
-    # Check if conversation is complete
-    response_lower = conversational_response.lower()
-    closing_phrases = ['goodbye', 'talk to you soon', 'have a great day', 'take care', 
-                      'have a wonderful day', 'see you', 'until next time']
-    
-    user_said_goodbye = agent.is_conversation_complete(user_input)
-    agent_said_goodbye = any(phrase in response_lower for phrase in closing_phrases)
-    
-    if user_said_goodbye or (agent_said_goodbye and len(user_input.split()) <= 5):
+    # Check if conversation is complete (from LLM's is_over field)
+    if is_over:
         # Save collected information - use session state directly
         if not pharmacy and st.session_state.collected_info:
             contact_data = create_contact_from_collected_info(
@@ -259,10 +253,24 @@ with st.sidebar:
         st.write(f"**Rx Volume:** {st.session_state.pharmacy.get('rx_volume', 'Unknown')}")
     elif st.session_state.call_started:
         st.info("🆕 New Pharmacy - Collecting Information")
+        
+        # Display collected information in a more visible way
         if st.session_state.collected_info:
-            st.write("**Collected:**")
-            for key, value in st.session_state.collected_info.items():
-                st.write(f"- {key.replace('_', ' ').title()}: {value}")
+            st.markdown("### Collected Information")
+            collected_display = {
+                'Pharmacy Name': st.session_state.collected_info.get('name', ''),
+                'Contact Person': st.session_state.collected_info.get('contact_person', ''),
+                'Email': st.session_state.collected_info.get('email', ''),
+                'Address': st.session_state.collected_info.get('address', ''),
+                'City': st.session_state.collected_info.get('city', ''),
+                'State': st.session_state.collected_info.get('state', ''),
+                'Rx Volume': st.session_state.collected_info.get('rx_volume', '')
+            }
+            
+            # Only show fields that have values
+            for label, value in collected_display.items():
+                if value:
+                    st.write(f"**{label}:** {value}")
             
             # Manual save button
             if st.button("💾 Save Contact Now", key="save_contact"):
