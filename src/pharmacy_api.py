@@ -65,6 +65,11 @@ def fetch_all_pharmacies() -> list:
         return []
 
 
+def _normalize_phone(phone: str) -> str:
+    """Normalize phone number by extracting only digits."""
+    return ''.join(filter(str.isdigit, phone.replace('-', '').replace(' ', '').replace('(', '').replace(')', '').replace('+', '')))
+
+
 def identify_pharmacy_by_phone(phone_number: str) -> Optional[Dict]:
     """
     Identify a pharmacy by phone number.
@@ -76,19 +81,14 @@ def identify_pharmacy_by_phone(phone_number: str) -> Optional[Dict]:
         Optional[Dict]: Normalized pharmacy information if found, None otherwise
     """
     pharmacies = fetch_all_pharmacies()
-    
-    # Normalize phone number for comparison (remove spaces, dashes, parentheses, letters)
-    # Extract only digits for comparison
-    normalized_phone = ''.join(filter(str.isdigit, phone_number.replace('-', '').replace(' ', '').replace('(', '').replace(')', '').replace('+', '')))
+    normalized_phone = _normalize_phone(phone_number)
     
     # Need at least 10 digits for a valid phone number match
     if len(normalized_phone) < 10:
         return None
     
     for pharmacy in pharmacies:
-        # Normalize pharmacy phone number
-        pharmacy_phone_raw = pharmacy.get('phone', '')
-        pharmacy_phone = ''.join(filter(str.isdigit, pharmacy_phone_raw.replace('-', '').replace(' ', '').replace('(', '').replace(')', '').replace('+', '')))
+        pharmacy_phone = _normalize_phone(pharmacy.get('phone', ''))
         
         # Compare normalized phone numbers (need at least 10 digits for valid match)
         if len(pharmacy_phone) >= 10 and normalized_phone == pharmacy_phone:
@@ -99,21 +99,4 @@ def identify_pharmacy_by_phone(phone_number: str) -> Optional[Dict]:
                 return normalize_pharmacy_data(pharmacy)
     
     return None
-
-
-def get_pharmacy_info(pharmacy: Dict) -> str:
-    """
-    Format pharmacy information for display.
-    
-    Args:
-        pharmacy: Pharmacy dictionary (should be normalized)
-        
-    Returns:
-        str: Formatted pharmacy information
-    """
-    name = pharmacy.get('name', 'Unknown')
-    location = pharmacy.get('location', 'Unknown location')
-    rx_volume = pharmacy.get('rx_volume', 'Unknown')
-    
-    return f"Pharmacy: {name}, Location: {location}, Rx Volume: {rx_volume}"
 

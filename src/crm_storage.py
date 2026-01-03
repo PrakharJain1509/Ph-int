@@ -60,24 +60,3 @@ def create_contact_from_collected_info(phone: str, collected_info: Dict) -> Dict
     # Clean up empty fields
     return {k: v for k, v in contact.items() if v}
 
-
-def get_contact_summary(contact: Dict) -> str:
-    """Get a summary string of a contact."""
-    parts = []
-    if contact.get('name'):
-        parts.append(f"Name: {contact['name']}")
-    if contact.get('contactPerson'):
-        parts.append(f"Contact: {contact['contactPerson']}")
-    if contact.get('phone'):
-        parts.append(f"Phone: {contact['phone']}")
-    if contact.get('email'):
-        parts.append(f"Email: {contact['email']}")
-    if contact.get('address'):
-        parts.append(f"Address: {contact['address']}")
-    if contact.get('city') and contact.get('state'):
-        parts.append(f"Location: {contact['city']}, {contact['state']}")
-    if contact.get('rxVolume'):
-        parts.append(f"Rx Volume: {contact['rxVolume']}")
-    
-    return " | ".join(parts)
-

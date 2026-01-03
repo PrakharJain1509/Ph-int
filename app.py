@@ -2,7 +2,7 @@
 Streamlit frontend for Pharmesol Inbound Sales Agent Simulation.
 """
 import streamlit as st
-import sys
+import json
 from src.pharmacy_api import identify_pharmacy_by_phone
 from src.sales_agent import SalesAgent
 from src.followup_tools import send_email_followup, schedule_callback
@@ -73,7 +73,6 @@ def process_user_message(user_input: str):
         return
     
     agent = st.session_state.agent
-    collected_info = st.session_state.collected_info
     pharmacy = st.session_state.pharmacy
     caller_phone = st.session_state.caller_phone
     
@@ -84,28 +83,24 @@ def process_user_message(user_input: str):
         'timestamp': datetime.now()
     })
     
-    # Check for follow-up requests
-    if 'email' in user_input.lower() or 'follow-up' in user_input.lower():
-        pharmacy_name = agent.pharmacy_name or collected_info.get('name', 'Pharmacy')
-        email_content = f"Thank you for speaking with us today about Pharmesol's services for {pharmacy_name}."
-        send_email_followup(pharmacy_name, email_content)
-        
-        # Log email
-        st.session_state.email_log.append({
-            'pharmacy': pharmacy_name,
-            'content': email_content,
-            'timestamp': datetime.now()
-        })
-        
-        st.session_state.conversation_history.append({
-            'role': 'agent',
-            'content': "I've scheduled an email follow-up for you!",
-            'timestamp': datetime.now()
-        })
-        return
+    # Generate response (now returns JSON with Response, data, and tool)
+    result = agent.generate_response(user_input)
     
-    if 'callback' in user_input.lower() or 'call back' in user_input.lower():
-        pharmacy_name = agent.pharmacy_name or collected_info.get('name', 'Pharmacy')
+    # Extract conversational response, data, and tool
+    conversational_response = result.get("Response", "I apologize, I didn't understand that.")
+    extracted_data = result.get("data", {})
+    tool_request = result.get("tool")
+    
+    # Display conversational response to user
+    st.session_state.conversation_history.append({
+        'role': 'agent',
+        'content': conversational_response,
+        'timestamp': datetime.now()
+    })
+    
+    # Handle callback tool request immediately (doesn't need additional data)
+    if tool_request == "callback":
+        pharmacy_name = agent.pharmacy_name or st.session_state.collected_info.get('name', 'Pharmacy')
         schedule_callback(pharmacy_name, caller_phone)
         
         # Log callback
@@ -115,23 +110,74 @@ def process_user_message(user_input: str):
             'timestamp': datetime.now()
         })
         
-        st.session_state.conversation_history.append({
-            'role': 'agent',
-            'content': "I've scheduled a callback for you!",
-            'timestamp': datetime.now()
-        })
+        # End the call after callback scheduling
+        st.session_state.call_started = False
+        st.success("✅ Callback scheduled. Call ended.")
         return
     
-    # Generate response
-    response = agent.generate_response(user_input)
-    st.session_state.conversation_history.append({
-        'role': 'agent',
-        'content': response,
-        'timestamp': datetime.now()
-    })
+    # Update collected information if new caller
+    if not pharmacy and extracted_data:
+        for key, value in extracted_data.items():
+            if value and value != "":
+                # Only update if we don't already have this info
+                if not st.session_state.collected_info.get(key):
+                    st.session_state.collected_info[key] = value
+                    agent.collected_info[key] = value
+                    
+                    if key == 'name':
+                        agent.pharmacy_name = value
+                        agent.info_needed['name'] = False
+                        st.info(f"✅ Collected: Pharmacy Name = {value}")
+                    elif key == 'contact_person':
+                        agent.info_needed['contact_person'] = False
+                        st.info(f"✅ Collected: Contact Person = {value}")
+                    elif key == 'email':
+                        agent.info_needed['email'] = False
+                        st.info(f"✅ Collected: Email = {value}")
+                    elif key == 'address':
+                        agent.info_needed['address'] = False
+                        st.info(f"✅ Collected: Address = {value}")
+                    elif key == 'city' or key == 'state':
+                        st.info(f"✅ Collected: {key.capitalize()} = {value}")
+                    elif key == 'rx_volume':
+                        agent.info_needed['rx_volume'] = False
+                        st.info(f"✅ Collected: Rx Volume = {value}")
+        
+        # Sync agent's collected_info with session state
+        agent.collected_info = st.session_state.collected_info.copy()
+        
+        # Show JSON in expander (non-intrusive)
+        with st.expander("📊 View Response JSON", expanded=False):
+            st.json(result)
+    
+    # Handle email follow-up tool request (check after data collection)
+    if tool_request == "email_followup":
+        pharmacy_name = agent.pharmacy_name or st.session_state.collected_info.get('name', 'Pharmacy')
+        email_address = st.session_state.collected_info.get('email') or extracted_data.get('email')
+        
+        # If email not collected yet, agent should ask for it in the response (don't end call)
+        if not email_address:
+            # Agent will ask for email in the response, continue conversation
+            pass
+        else:
+            # We have email, send follow-up and end call
+            email_content = f"Thank you for speaking with us today about Pharmesol's services for {pharmacy_name}."
+            send_email_followup(pharmacy_name, email_content)
+            
+            # Log email
+            st.session_state.email_log.append({
+                'pharmacy': pharmacy_name,
+                'content': email_content,
+                'timestamp': datetime.now()
+            })
+            
+            # End the call after email follow-up
+            st.session_state.call_started = False
+            st.success(f"✅ Email follow-up sent to {email_address}. Call ended.")
+            return
     
     # Check if conversation is complete
-    response_lower = response.lower()
+    response_lower = conversational_response.lower()
     closing_phrases = ['goodbye', 'talk to you soon', 'have a great day', 'take care', 
                       'have a wonderful day', 'see you', 'until next time']
     
@@ -152,41 +198,6 @@ def process_user_message(user_input: str):
                 st.warning("⚠️ Could not save: No pharmacy name collected")
         st.session_state.call_started = False
         return
-    
-    # Extract information if new caller
-    if not pharmacy:
-        extracted = agent.extract_information(user_input)
-        
-        if extracted:
-            # Update collected_info dictionary
-            for key, value in extracted.items():
-                if value and value != "":
-                    # Only update if we don't already have this info
-                    if not st.session_state.collected_info.get(key):
-                        st.session_state.collected_info[key] = value
-                        agent.collected_info[key] = value
-                        
-                        if key == 'name':
-                            agent.pharmacy_name = value
-                            agent.info_needed['name'] = False
-                            st.info(f"✅ Collected: Pharmacy Name = {value}")
-                        elif key == 'contact_person':
-                            agent.info_needed['contact_person'] = False
-                            st.info(f"✅ Collected: Contact Person = {value}")
-                        elif key == 'email':
-                            agent.info_needed['email'] = False
-                            st.info(f"✅ Collected: Email = {value}")
-                        elif key == 'address':
-                            agent.info_needed['address'] = False
-                            st.info(f"✅ Collected: Address = {value}")
-                        elif key == 'city' or key == 'state':
-                            st.info(f"✅ Collected: {key.capitalize()} = {value}")
-                        elif key == 'rx_volume':
-                            agent.info_needed['rx_volume'] = False
-                            st.info(f"✅ Collected: Rx Volume = {value}")
-            
-            # Sync agent's collected_info with session state
-            agent.collected_info = st.session_state.collected_info.copy()
 
 
 # Main UI
@@ -291,8 +302,7 @@ with col1:
     st.header("Conversation")
     
     # Display conversation history
-    chat_container = st.container()
-    with chat_container:
+    with st.container():
         for msg in st.session_state.conversation_history:
             timestamp = msg['timestamp'].strftime('%H:%M:%S')
             if msg['role'] == 'user':

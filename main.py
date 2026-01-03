@@ -1,6 +1,7 @@
 """
 Main script for the pharmacy inbound sales agent simulation.
 """
+import json
 import sys
 from src.pharmacy_api import identify_pharmacy_by_phone
 from src.sales_agent import SalesAgent
@@ -53,9 +54,6 @@ def main():
     
     # Conversation loop
     collected_info = {}
-    if not pharmacy:
-        collected_info['needs_name'] = True
-        collected_info['needs_rx_volume'] = True
     
     while True:
         user_input = input("Pharmacy: ").strip()
@@ -73,27 +71,81 @@ def main():
             print("\nAgent: Thank you for your time! Have a great day!")
             break
         
-        # Check for follow-up requests
-        if 'email' in user_input.lower() or 'follow-up' in user_input.lower():
-            pharmacy_name = agent.pharmacy_name or collected_info.get('name', 'Pharmacy')
-            email_content = f"Thank you for speaking with us today about Pharmesol's services for {pharmacy_name}."
-            send_email_followup(pharmacy_name, email_content)
-            print("Agent: I've scheduled an email follow-up for you!")
-            continue
+        # Generate response (now returns JSON with Response, data, and tool)
+        result = agent.generate_response(user_input)
         
-        if 'callback' in user_input.lower() or 'call back' in user_input.lower():
+        # Extract conversational response, data, and tool
+        conversational_response = result.get("Response", "I apologize, I didn't understand that.")
+        extracted_data = result.get("data", {})
+        tool_request = result.get("tool")
+        
+        # Display conversational response to user
+        print(f"\nAgent: {conversational_response}\n")
+        
+        # Handle callback tool request immediately (doesn't need additional data)
+        if tool_request == "callback":
             pharmacy_name = agent.pharmacy_name or collected_info.get('name', 'Pharmacy')
             schedule_callback(pharmacy_name, caller_phone)
-            print("Agent: I've scheduled a callback for you!")
-            continue
+            print("\n[Call Ended] Callback scheduled.")
+            break
         
-        # Generate response
-        response = agent.generate_response(user_input)
-        print(f"\nAgent: {response}\n")
+        # Update collected information if new caller
+        if not pharmacy and extracted_data:
+            print(f"[Response JSON]")
+            print(json.dumps(result, indent=2))
+            print()
+            
+            # Update collected_info with validated information from data
+            for key, value in extracted_data.items():
+                if value and value != "":
+                    # Only update if we don't already have this info
+                    if not collected_info.get(key):
+                        collected_info[key] = value
+                        agent.collected_info[key] = value
+                        
+                        # Update info_needed flags
+                        if key == 'name':
+                            agent.pharmacy_name = value
+                            agent.info_needed['name'] = False
+                            print(f"[Info Collected] Pharmacy Name: {value}\n")
+                        elif key == 'contact_person':
+                            agent.info_needed['contact_person'] = False
+                            print(f"[Info Collected] Contact Person: {value}\n")
+                        elif key == 'email':
+                            agent.info_needed['email'] = False
+                            print(f"[Info Collected] Email: {value}\n")
+                        elif key == 'address':
+                            agent.info_needed['address'] = False
+                            print(f"[Info Collected] Address: {value}\n")
+                        elif key in ['city', 'state']:
+                            agent.collected_info[key] = value
+                            print(f"[Info Collected] {key.capitalize()}: {value}\n")
+                        elif key == 'rx_volume':
+                            agent.info_needed['rx_volume'] = False
+                            print(f"[Info Collected] Rx Volume: {value}\n")
+            
+            # Update agent's collected_info for system prompt updates
+            agent.collected_info = collected_info
+        
+        # Handle email follow-up tool request (check after data collection)
+        if tool_request == "email_followup":
+            pharmacy_name = agent.pharmacy_name or collected_info.get('name', 'Pharmacy')
+            email_address = extracted_data.get('email') or collected_info.get('email')
+            
+            # If email not collected yet, agent should ask for it in the response (don't end call)
+            if not email_address:
+                # Agent will ask for email in the response, continue conversation
+                pass
+            else:
+                # We have email, send follow-up and end call
+                email_content = f"Thank you for speaking with us today about Pharmesol's services for {pharmacy_name}."
+                send_email_followup(pharmacy_name, email_content)
+                print("\n[Call Ended] Email follow-up sent.")
+                break
         
         # Check if conversation is naturally complete (after agent's response)
         # Check both user input and agent's response for completion signals
-        response_lower = response.lower()
+        response_lower = conversational_response.lower()
         closing_phrases = ['goodbye', 'talk to you soon', 'have a great day', 'take care', 
                           'have a wonderful day', 'see you', 'until next time']
         
@@ -109,47 +161,6 @@ def main():
                     save_contact(contact_data)
             print("\n[Call Ended]")
             break
-        
-        # Extract information from conversation if new caller using LLM
-        if not pharmacy:
-            # Use LLM to intelligently extract and validate information
-            extracted = agent.extract_information(user_input)
-            
-            if extracted:
-                # Update collected_info with validated information
-                for key, value in extracted.items():
-                    if value and value != "":
-                        # Only update if we don't already have this info
-                        if not collected_info.get(key):
-                            collected_info[key] = value
-                            agent.collected_info[key] = value
-                            
-                            # Update info_needed flags
-                            if key == 'name':
-                                agent.pharmacy_name = value
-                                agent.info_needed['name'] = False
-                                print(f"[Info Collected] Pharmacy Name: {value}\n")
-                            elif key == 'contact_person':
-                                agent.info_needed['contact_person'] = False
-                                print(f"[Info Collected] Contact Person: {value}\n")
-                            elif key == 'email':
-                                agent.info_needed['email'] = False
-                                print(f"[Info Collected] Email: {value}\n")
-                            elif key == 'address':
-                                agent.info_needed['address'] = False
-                                print(f"[Info Collected] Address: {value}\n")
-                            elif key == 'city' or key == 'state':
-                                if key == 'city':
-                                    agent.collected_info['city'] = value
-                                if key == 'state':
-                                    agent.collected_info['state'] = value
-                                print(f"[Info Collected] {key.capitalize()}: {value}\n")
-                            elif key == 'rx_volume':
-                                agent.info_needed['rx_volume'] = False
-                                print(f"[Info Collected] Rx Volume: {value}\n")
-                
-                # Update agent's collected_info for system prompt updates
-                agent.collected_info = collected_info
 
 
 if __name__ == "__main__":

@@ -53,12 +53,63 @@ a company that supports pharmacies. Your goal is to:
 5. Answer questions about Pharmesol's services
 6. If asked something out of scope, politely redirect or say you'll need to check with your team
 
+IMPORTANT: If the user seems confused (e.g., "What?", "I don't understand", "Can you repeat?"):
+- DO NOT just apologize and ask them to repeat
+- Understand WHY they're confused - likely they didn't understand your question
+- Rephrase your question in a clearer, simpler way
+- Break down complex questions into simpler parts
+- Be patient and helpful, not dismissive
+
 Be conversational, helpful, and professional. Keep responses concise and natural."""
         
         if self.pharmacy_info:
             name = self.pharmacy_info.get('name', '')
             location = self.pharmacy_info.get('location', '')
             rx_volume = self.pharmacy_info.get('rx_volume', '')
+            
+            tool_instructions = """
+
+IMPORTANT: Return your response in this EXACT JSON format:
+{
+  "Response": "Your natural conversational response here (what the user should see)",
+  "data": {},
+  "tool": "email_followup" | "callback" | null
+}
+
+The "tool" field should be set to:
+- "email_followup" if user requests email follow-up (e.g., "send me an email", "email follow-up", "send information via email")
+- "callback" if user requests callback (e.g., "call me back", "schedule a callback", "can you call me later", "I'd like a callback")
+- null if no tool is requested
+
+IMPORTANT FOR CALLBACKS:
+- When user requests a callback, respond with a simple, formal confirmation
+- Do NOT ask for phone number (we already have it)
+- Do NOT ask for name or additional information
+- Just confirm the callback will happen and end politely
+- Keep the response brief and professional
+
+Examples:
+User: "Can you send me an email?"
+{
+  "Response": "Absolutely! I'll send you an email follow-up with more information.",
+  "data": {},
+  "tool": "email_followup"
+}
+
+User: "I'd like a callback"
+{
+  "Response": "Sure, I'll call you back. Thank you for your time!",
+  "data": {},
+  "tool": "callback"
+}
+
+User: "Can you call me back?"
+{
+  "Response": "Of course, I'll call you back. Have a great day!",
+  "data": {},
+  "tool": "callback"
+}
+"""
             
             context = f"""
 IMPORTANT CONTEXT:
@@ -70,7 +121,7 @@ IMPORTANT CONTEXT:
 Greet them by name and reference their location and Rx volume naturally in the conversation.
 Mention their pharmacy name throughout the conversation when appropriate.
 """
-            return base_prompt + context
+            return base_prompt + context + tool_instructions
         else:
             # Build collection guidance based on what's still needed
             needed = []
@@ -105,17 +156,115 @@ IMPORTANT CONTEXT:
 - Don't make it feel like filling out a form - be conversational
 - Once you have the pharmacy name, use it throughout the conversation
 - Information already collected: {', '.join(collected) if collected else 'none yet'}
+
+HANDLING CONFUSION:
+- If the user seems confused about your question (e.g., "What?", "I don't understand"), look at the conversation history to see what you last asked
+- Rephrase the question in a simpler, clearer way
+- Provide examples or break it down into smaller parts
+- Be helpful and patient, not dismissive
+- The conversation history above contains all previous messages, so you can see what was asked before
 """
             return base_prompt + context
     
-    def generate_response(self, user_input: str) -> str:
-        """Generate a response using OpenAI."""
+    def generate_response(self, user_input: str) -> Dict:
+        """
+        Generate a response using OpenAI and extract information in a single call.
+        Returns structured JSON with Response (conversational text) and data (extracted info).
+        
+        Returns:
+            Dict: {
+                "Response": "conversational text for user",
+                "data": {
+                    "name": "...",
+                    "email": "...",
+                    ...
+                },
+                "tool": "email_followup" | "callback" | null
+            }
+        """
         # Add user input to conversation history
         self.conversation_history.append({"role": "user", "content": user_input})
         
+        # Build enhanced system prompt that includes extraction instructions
+        system_prompt = self.get_system_prompt()
+        
+        # Add extraction instructions for new callers
+        if not self.pharmacy_info:
+            extraction_instructions = """
+
+IMPORTANT: After your conversational response, you must also extract any valid information from the user's input.
+
+Return your response in this EXACT JSON format:
+{
+  "Response": "Your natural conversational response here (what the user should see)",
+  "data": {
+    "name": "pharmacy name (if provided)",
+    "contact_person": "person's name (if provided)",
+    "email": "email address (if provided)",
+    "address": "address (if provided)",
+    "city": "city (if provided)",
+    "state": "state (if provided)",
+    "rx_volume": "number (if provided)"
+  },
+  "tool": "email_followup" | "callback" | null
+}
+
+Rules:
+- "Response" should be your natural, conversational reply
+- "data" should only contain fields that were actually provided by the user
+- If no new information was provided, "data" should be an empty object {}
+- Do NOT extract information from questions, confusion, or filler words
+- Only extract factual information clearly stated by the user
+- IMPORTANT: If user is confused, rephrase your question - don't just apologize
+- "tool" field: Set to "email_followup" if user requests email follow-up, "callback" if user requests callback, or null/empty if no tool is needed
+- Detect tool requests naturally from conversation (e.g., "send me an email", "email follow-up", "call me back", "schedule a callback")
+- IMPORTANT FOR CALLBACKS: When callback is requested, respond with a brief, formal confirmation like "Sure, I'll call you back. Thank you!" - do NOT ask for phone number (we already have it) or additional information
+
+Examples:
+User: "pharv is the name"
+{
+  "Response": "Great! Thanks for sharing that, Pharv! Who am I speaking with today?",
+  "data": {"name": "pharv"}
+}
+
+User: "What?"
+{
+  "Response": "Of course! I'm asking for the name of your pharmacy - what do you call your pharmacy? For example, it might be something like 'Main Street Pharmacy' or 'City Drug Store'.",
+  "data": {}
+}
+
+User: "I don't understand"
+{
+  "Response": "No problem! Let me explain - I'm calling from Pharmesol and I'd like to know the name of your pharmacy business. What is your pharmacy called?",
+  "data": {}
+}
+
+User: "I'm David and my email is david@pharmacy.com"
+{
+  "Response": "Nice to meet you, David! I've noted your email. Could you tell me your pharmacy name?",
+  "data": {"contact_person": "David", "email": "david@pharmacy.com"},
+  "tool": null
+}
+
+User: "Can you send me an email follow-up?"
+{
+  "Response": "Absolutely! I'll send you an email follow-up with more information about Pharmesol's services.",
+  "data": {},
+  "tool": "email_followup"
+}
+
+User: "I'd like a callback"
+{
+  "Response": "Sure, I'll call you back. Thank you for your time!",
+  "data": {},
+  "tool": "callback"
+}
+"""
+            system_prompt += extraction_instructions
+        
         # Prepare messages for API
         messages = [
-            {"role": "system", "content": self.get_system_prompt()}
+            {"role": "system", "content": system_prompt}
         ] + self.conversation_history
         
         try:
@@ -123,15 +272,62 @@ IMPORTANT CONTEXT:
                 model="gpt-4o-mini",
                 messages=messages,
                 temperature=0.7,
-                max_tokens=300
+                max_tokens=400
             )
             
-            assistant_message = response.choices[0].message.content
+            result_text = response.choices[0].message.content.strip()
+            
+            # Extract JSON from response
+            json_str = self._extract_json_from_text(result_text)
+            
+            if json_str:
+                try:
+                    parsed = json.loads(json_str)
+                    
+                    # Ensure it has Response and data fields
+                    if isinstance(parsed, dict) and "Response" in parsed:
+                        # If data is missing, add empty dict
+                        if "data" not in parsed:
+                            parsed["data"] = {}
+                        
+                        # If tool is missing, set to null
+                        if "tool" not in parsed:
+                            parsed["tool"] = None
+                        
+                        # Filter empty values from data
+                        if isinstance(parsed.get("data"), dict):
+                            parsed["data"] = {k: v for k, v in parsed["data"].items() 
+                                            if v and v != "" and v != "null"}
+                        
+                        # Normalize tool field (empty string or null becomes None)
+                        if parsed.get("tool") in ["", "null", None]:
+                            parsed["tool"] = None
+                        
+                        # Add to conversation history (just the Response part)
+                        assistant_message = parsed["Response"]
+                        self.conversation_history.append({"role": "assistant", "content": assistant_message})
+                        
+                        return parsed
+                except json.JSONDecodeError:
+                    pass
+            
+            # Fallback: if JSON extraction fails, treat as plain text
+            assistant_message = result_text
             self.conversation_history.append({"role": "assistant", "content": assistant_message})
             
-            return assistant_message
+            return {
+                "Response": assistant_message,
+                "data": {},
+                "tool": None
+            }
+            
         except Exception as e:
-            return f"I apologize, but I'm experiencing a technical issue. Could you please repeat that? (Error: {str(e)})"
+            error_msg = f"I apologize, but I'm experiencing a technical issue. Could you please repeat that? (Error: {str(e)})"
+            return {
+                "Response": error_msg,
+                "data": {},
+                "tool": None
+            }
     
     def get_initial_greeting(self) -> str:
         """Generate initial greeting based on pharmacy status."""
@@ -153,92 +349,29 @@ IMPORTANT CONTEXT:
         
         return greeting
     
-    def extract_information(self, user_input: str) -> Optional[Dict]:
+    def _extract_json_from_text(self, text: str) -> Optional[str]:
         """
-        Use LLM to intelligently extract and validate information from user input.
-        Only returns information if it's actually valid (not questions, not confusion, etc.)
+        Extract JSON from text by finding first '{' from left and last '}' from right.
         
         Args:
-            user_input: The user's input to analyze
+            text: Text that may contain JSON
             
         Returns:
-            Optional[Dict]: Dictionary with extracted information, or None if nothing valid found
+            Optional[str]: Extracted JSON string or None
         """
-        # Build prompt for information extraction
-        extraction_prompt = f"""Analyze the following user input from a pharmacy caller and extract ONLY valid, factual information.
-
-CRITICAL RULES:
-- Do NOT extract information if the user is asking a question (e.g., "What?", "How?", "Why?", "Can you explain?")
-- Do NOT extract information if the user is expressing confusion or uncertainty
-- Do NOT extract information from general statements without specific details
-- Do NOT extract information from filler words or non-informative responses
-- ONLY extract information when the user is clearly providing factual data
-
-Valid information to extract (in JSON format):
-- name: pharmacy name (extract if user says: "X is the name", "The name is X", "It's called X", "X is my pharmacy", or just provides a pharmacy name)
-- contact_person: person's name (ONLY if they introduce themselves with "I'm", "This is", "My name is")
-- email: email address (ONLY if a valid email format is provided)
-- address: street address (ONLY if a complete address is provided)
-- city: city name (ONLY if explicitly stated)
-- state: state abbreviation (ONLY if explicitly stated)
-- rx_volume: number of prescriptions per month (ONLY if a specific number is mentioned in context of prescriptions)
-
-Examples of what NOT to extract:
-- "What?" → return {{}}
-- "I don't understand" → return {{}}
-- "Can you repeat that?" → return {{}}
-- "How does that work?" → return {{}}
-
-Examples of what TO extract:
-- "This is Main Street Pharmacy" → {{"name": "Main Street Pharmacy"}}
-- "pharv is the name" → {{"name": "pharv"}}
-- "The pharmacy name is Pharv" → {{"name": "Pharv"}}
-- "I'm David" → {{"contact_person": "David"}}
-- "We handle about 5000 prescriptions per month" → {{"rx_volume": 5000}}
-
-User input: "{user_input}"
-
-Current collected information: {self.collected_info}
-
-Return ONLY valid JSON. If no valid information is present, return {{}}. No explanation, just JSON:"""
-
-        try:
-            response = self.client.chat.completions.create(
-                model="gpt-4o-mini",
-                messages=[
-                    {"role": "system", "content": "You are an information extraction system. Extract only valid, factual information. Return JSON only."},
-                    {"role": "user", "content": extraction_prompt}
-                ],
-                temperature=0.3,
-                max_tokens=200
-            )
-            
-            import json
-            result_text = response.choices[0].message.content.strip()
-            
-            # Try to parse JSON from response
-            # Remove markdown code blocks if present
-            if result_text.startswith("```"):
-                parts = result_text.split("```")
-                if len(parts) > 1:
-                    result_text = parts[1]
-                    if result_text.startswith("json"):
-                        result_text = result_text[4:]
-            
-            result_text = result_text.strip()
-            
-            try:
-                extracted = json.loads(result_text)
-                # Filter out empty values
-                extracted = {k: v for k, v in extracted.items() if v and v != "" and v != "null"}
-                return extracted if extracted else None
-            except json.JSONDecodeError:
-                # If JSON parsing fails, return None
-                return None
-                
-        except Exception as e:
-            print(f"[Extraction Error] {e}")
+        # Find first '{' from left
+        start_idx = text.find('{')
+        if start_idx == -1:
             return None
+        
+        # Find last '}' from right
+        end_idx = text.rfind('}')
+        if end_idx == -1 or end_idx <= start_idx:
+            return None
+        
+        # Extract JSON substring
+        json_str = text[start_idx:end_idx + 1]
+        return json_str
     
     def is_conversation_complete(self, user_input: str) -> bool:
         """
